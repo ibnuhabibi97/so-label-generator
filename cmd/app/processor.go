@@ -95,6 +95,14 @@ func processWorkbookWithProgress(
 
 	// ponytail: grouping di-memory; upgrade ke streaming per-SO dengan temp dir jika SO jutaan.
 	used := make(map[string]bool)
+	// seed used with existing files on disk so repeated runs don't overwrite
+	if entries, err := os.ReadDir(outputDirectory); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				used[e.Name()] = true
+			}
+		}
+	}
 	publishedPaths := make([]string, 0, len(groupOrder))
 	pdfChunkCount := 0
 

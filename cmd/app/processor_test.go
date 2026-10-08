@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -142,5 +143,115 @@ func createGroupedWorkbook(t *testing.T, path string, rows []groupRow) {
 	}
 	if err := f.SaveAs(path); err != nil {
 		t.Fatalf("save workbook: %v", err)
+	}
+}
+
+func TestProcessWorkbookGroupsAcrossBatches(t *testing.T) {
+	tmpDir := t.TempDir()
+	wb := filepath.Join(tmpDir, "test.xlsx")
+	// SO-X appears in batch 1 and batch 2 (chunkRows=2 forces split)
+	createGroupedWorkbook(t, wb, []groupRow{
+		{noSO: "SO-X", outlet: "Toko X", qtyCTN: "1"},
+		{noSO: "SO-Y", outlet: "Toko Y", qtyCTN: "1"},
+		{noSO: "SO-X", outlet: "Toko X", qtyCTN: "1"},
+	})
+	outDir := filepath.Join(tmpDir, "out")
+	orders, chunks, err := processWorkbookWithProgress(wb, outDir, 2, 1000, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if orders != 3 || chunks != 2 {
+		t.Errorf("orders %d chunks %d want 3, 2", orders, chunks)
+	}
+	entries, _ := os.ReadDir(outDir)
+	if len(entries) != 2 {
+		t.Fatalf("files %d want 2", len(entries))
+	}
+}
+
+func TestProcessWorkbookSanitizesFilenameCollision(t *testing.T) {
+	tmpDir := t.TempDir()
+	wb := filepath.Join(tmpDir, "test.xlsx")
+	createGroupedWorkbook(t, wb, []groupRow{
+		{noSO: "a/b", outlet: "Toko", qtyCTN: "1"},
+		{noSO: "a:b", outlet: "Toko", qtyCTN: "1"},
+	})
+	outDir := filepath.Join(tmpDir, "out")
+	_, chunks, err := processWorkbookWithProgress(wb, outDir, 10, 1000, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if chunks != 2 {
+		t.Errorf("chunks %d want 2", chunks)
+	}
+	entries, _ := os.ReadDir(outDir)
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.Name()] = true
+	}
+	if len(names) != 2 {
+		t.Errorf("collision not resolved, names %v", names)
+	}
+	if _, ok := names["labels-a_b-Toko.pdf"]; !ok {
+		t.Errorf("expected labels-a_b-Toko.pdf in %v", names)
+	}
+	// second should have suffix -2
+	foundSuffix := false
+	for n := range names {
+		if n == "labels-a_b-Toko-2.pdf" {
+			foundSuffix = true
+		}
+	}
+	if !foundSuffix {
+		t.Errorf("expected collision suffix -2 in %v", names)
+	}
+}
+
+func TestProcessWorkbookEmptyOutletFallback(t *testing.T) {
+	tmpDir := t.TempDir()
+	wb := filepath.Join(tmpDir, "test.xlsx")
+	createGroupedWorkbook(t, wb, []groupRow{
+		{noSO: "SO-EMPTY", outlet: "", qtyCTN: "1"},
+	})
+	outDir := filepath.Join(tmpDir, "out")
+	_, chunks, err := processWorkbookWithProgress(wb, outDir, 10, 1000, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if chunks != 1 {
+		t.Errorf("chunks %d want 1", chunks)
+	}
+	entries, _ := os.ReadDir(outDir)
+	if len(entries) != 1 || entries[0].Name() != "labels-SO-EMPTY.pdf" {
+		t.Errorf("fallback name got %v want labels-SO-EMPTY.pdf", entries[0].Name())
+	}
+}
+
+func TestProcessWorkbookLargeSOStaysOneFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	wb := filepath.Join(tmpDir, "test.xlsx")
+	// 1 SO dengan chunk-pages kecil tetap 1 PDF (tidak split 1000 hal)
+	createGroupedWorkbook(t, wb, []groupRow{
+		{noSO: "SO-BIG", outlet: "Toko Big", qtyCTN: "10"},
+		{noSO: "SO-BIG", outlet: "Toko Big", qtyCTN: "5"},
+	})
+	outDir := filepath.Join(tmpDir, "out")
+	_, chunks, err := processWorkbookWithProgress(wb, outDir, 10, 1, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if chunks != 1 {
+		t.Errorf("chunks %d want 1 (no split meski chunk-pages=1)", chunks)
+	}
+	entries, _ := os.ReadDir(outDir)
+	if len(entries) != 1 {
+		t.Fatalf("files %d want 1", len(entries))
+	}
+	pages, err := api.PageCountFile(filepath.Join(outDir, entries[0].Name()))
+	if err != nil {
+		t.Fatalf("page count: %v", err)
+	}
+	if pages != 15 {
+		t.Errorf("pages %d want 15", pages)
 	}
 }

@@ -26,7 +26,7 @@ Alur di browser:
 
 Job disimpan sementara di direktori temporer per job. File job dihapus setelah unduhan berhasil atau setelah 30 menit dalam status terminal (complete/failed). Download yang sedang berlangsung tidak akan dihapus oleh pembersihan kedaluwarsa.
 
-Output ZIP berisi file seperti `labels-<id>-000001.pdf` — setiap file adalah chunk PDF A4 portrait, chunk tidak digabung, dibatasi 1000 halaman per chunk (default `chunk-rows=1000`, `chunk-pages=1000` di `processor.go`).
+Output ZIP berisi file `labels-<no_so>-<outlet>.pdf` — 1 PDF per `no_so` (semua row dengan `no_so` sama digabung dalam 1 file, tanpa batas 1000 halaman). Nama file disanitasi (`/\:*?"<>|` dan karakter kontrol → `_`), `NAMA OUTLET` diambil dari baris pertama grup (jika kosong, hanya `labels-<no_so>.pdf`), tabrakan sanitasi diberi suffix `-2`, `-3`. Penomoran `CTN # x/N` tetap reset per row.
 
 ## Header Excel
 
