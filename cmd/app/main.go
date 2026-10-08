@@ -4,23 +4,46 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
+	"time"
+)
 
-	"excel-to-pdf-label/internal/generator"
-	"excel-to-pdf-label/internal/reader"
+const (
+	defaultOrderChunkSize = 1000
+	defaultPDFChunkPages  = 1000
 )
 
 func main() {
-	inputPath := flag.String("input", "storage/input/rekap.xlsx", "path to the input Excel workbook")
-	outputPath := flag.String("output", "storage/output/labels.pdf", "path to the generated labels PDF")
+	port := flag.Int("port", 8080, "port untuk server lokal (hanya 127.0.0.1)")
 	flag.Parse()
 
-	orders, err := reader.ReadOrders(*inputPath)
+	manager := newJobManager(processWorkbookWithProgress, createZIPArchive, defaultOrderChunkSize, defaultPDFChunkPages)
+	handler := newHTTPHandler(manager)
+
+	ln, err := listenLocal(*port)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("Gagal memulai server: %v", err)
 	}
-	if err := generator.GeneratePDF(orders, *outputPath); err != nil {
-		log.Fatal(err)
+	defer ln.Close()
+
+	url := fmt.Sprintf("http://%s", ln.Addr().String())
+	fmt.Printf("Server berjalan di %s\n", url)
+	log.Printf("Server berjalan di %s", url)
+
+	if err := browserOpen(url); err != nil {
+		log.Printf("Gagal membuka browser: %v — buka manual di %s", err, url)
+		fmt.Printf("Gagal membuka browser: %v — buka manual di %s\n", err, url)
 	}
 
-	fmt.Printf("PDF label berhasil dibuat: %s (%d order)\n", *outputPath, len(orders))
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			manager.cleanupExpired(time.Now())
+		}
+	}()
+
+	if err := http.Serve(ln, handler); err != nil {
+		log.Fatalf("Server berhenti: %v", err)
+	}
 }
