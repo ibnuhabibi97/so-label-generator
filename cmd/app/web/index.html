@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Generator Label SO</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main class="container">
+  <h1>Generator Label SO</h1>
+  <p class="subtitle">Unggah workbook .xlsx untuk membuat ZIP berisi PDF label.</p>
+
+  <form id="uploadForm">
+    <label for="fileInput">Pilih file .xlsx</label>
+    <input id="fileInput" name="file" type="file" accept=".xlsx" required>
+    <button id="submitBtn" type="submit">Unggah &amp; Proses</button>
+  </form>
+
+  <section id="status" class="hidden">
+    <div id="spinner" class="spinner hidden" aria-label="memproses"></div>
+    <p id="phase"></p>
+    <p id="progressText"></p>
+    <div id="uploadProgressWrap" class="progress-wrap hidden">
+      <div id="uploadBar" class="bar"></div>
+      <span id="uploadPct"></span>
+    </div>
+    <p id="error" class="error"></p>
+    <a id="downloadLink" class="hidden" href="#">Unduh ZIP</a>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
