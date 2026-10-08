@@ -253,3 +253,26 @@ func parseCartonCount(value string) (int, error) {
 	}
 	return int(number), nil
 }
+
+// SanitizeFilename mengganti karakter tidak aman untuk nama file (/ \ : * ? " < > | dan kontrol <32) jadi "_", trim spasi, fallback "_" jika kosong.
+// ponytail: sanitasi sederhana; upgrade ke pembatasan panjang/ reserved names Windows jika diperlukan.
+func SanitizeFilename(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "_"
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r < 32 || strings.ContainsRune("/\\:*?\"<>|", r) {
+			b.WriteRune('_')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	res := strings.TrimSpace(b.String())
+	if res == "" {
+		return "_"
+	}
+	return res
+}
+
