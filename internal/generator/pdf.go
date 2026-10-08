@@ -7,17 +7,19 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/johnfercher/maroto/v2"
 	"github.com/johnfercher/maroto/v2/pkg/components/col"
 	"github.com/johnfercher/maroto/v2/pkg/components/page"
 	"github.com/johnfercher/maroto/v2/pkg/components/row"
-	"github.com/johnfercher/maroto/v2/pkg/components/text"
 	"github.com/johnfercher/maroto/v2/pkg/config"
 	"github.com/johnfercher/maroto/v2/pkg/consts/align"
 	"github.com/johnfercher/maroto/v2/pkg/consts/border"
 	"github.com/johnfercher/maroto/v2/pkg/consts/fontfamily"
 	"github.com/johnfercher/maroto/v2/pkg/consts/fontstyle"
+	"github.com/johnfercher/maroto/v2/pkg/consts/orientation"
+	"github.com/johnfercher/maroto/v2/pkg/consts/pagesize"
 	"github.com/johnfercher/maroto/v2/pkg/core"
 	"github.com/johnfercher/maroto/v2/pkg/props"
 
@@ -25,11 +27,10 @@ import (
 )
 
 const (
-	pageWidth  = 100.0
-	pageHeight = 150.0
+	layoutScale = 1.98
 )
 
-// GeneratePDF writes one 10x15 cm shipping label per carton in each order.
+// GeneratePDF writes one A4 shipping label per carton in each order.
 // The Code 128 barcode contains the sales order number.
 func GeneratePDF(orders []model.Order, outputPath string) error {
 	if len(orders) == 0 {
@@ -41,21 +42,91 @@ func GeneratePDF(orders []model.Order, outputPath string) error {
 
 	pages := make([]core.Page, 0)
 	for orderIndex, order := range orders {
-		cartonCount, err := parseCartonCount(order.QtyCTN)
+		cartonCount, labelDate, err := validateOrder(order, orderIndex)
 		if err != nil {
-			return fmt.Errorf("order %q (row %d): %w", order.NoSO, orderIndex+1, err)
-		}
-		if strings.TrimSpace(order.NoSO) == "" {
-			return fmt.Errorf("order at row %d has an empty no_so; required for the barcode", orderIndex+1)
+			return err
 		}
 
 		for cartonNumber := 1; cartonNumber <= cartonCount; cartonNumber++ {
-			pages = append(pages, newLabelPage(order, cartonNumber, cartonCount))
+			pages = append(pages, newLabelPage(order, labelDate, cartonNumber, cartonCount))
 		}
 	}
+	return writePDFPages(pages, outputPath)
+}
 
+// GeneratePDFChunks writes PDF parts containing at most maxPages labels each.
+// A single order with more cartons than maxPages is split without resetting its carton numbering.
+func GeneratePDFChunks(orders []model.Order, outputDirectory string, maxPages int, onChunk func(chunkNumber, pageCount int)) ([]string, error) {
+	if len(orders) == 0 {
+		return nil, fmt.Errorf("cannot generate labels: no orders to print")
+	}
+	if strings.TrimSpace(outputDirectory) == "" {
+		return nil, fmt.Errorf("output directory cannot be empty")
+	}
+	if maxPages < 1 {
+		return nil, fmt.Errorf("maximum pages per chunk must be greater than zero")
+	}
+	if err := os.MkdirAll(outputDirectory, 0o755); err != nil {
+		return nil, fmt.Errorf("create chunk directory %q: %w", outputDirectory, err)
+	}
+
+	paths := make([]string, 0)
+	pages := make([]core.Page, 0, maxPages)
+	flush := func() error {
+		if len(pages) == 0 {
+			return nil
+		}
+		path := filepath.Join(outputDirectory, fmt.Sprintf("labels-%06d.pdf", len(paths)+1))
+		if err := writePDFPages(pages, path); err != nil {
+			return err
+		}
+		paths = append(paths, path)
+		if onChunk != nil {
+			onChunk(len(paths), len(pages))
+		}
+		pages = make([]core.Page, 0, maxPages)
+		return nil
+	}
+
+	for orderIndex, order := range orders {
+		cartonCount, labelDate, err := validateOrder(order, orderIndex)
+		if err != nil {
+			return nil, err
+		}
+		for cartonNumber := 1; cartonNumber <= cartonCount; cartonNumber++ {
+			if len(pages) == maxPages {
+				if err := flush(); err != nil {
+					return nil, err
+				}
+			}
+			pages = append(pages, newLabelPage(order, labelDate, cartonNumber, cartonCount))
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return paths, nil
+}
+
+func validateOrder(order model.Order, orderIndex int) (int, string, error) {
+	cartonCount, err := parseCartonCount(order.QtyCTN)
+	if err != nil {
+		return 0, "", fmt.Errorf("order %q (row %d): %w", order.NoSO, orderIndex+1, err)
+	}
+	if strings.TrimSpace(order.NoSO) == "" {
+		return 0, "", fmt.Errorf("order at row %d has an empty no_so; required for the barcode", orderIndex+1)
+	}
+	labelDate, err := formatLabelDate(order.TglSO)
+	if err != nil {
+		return 0, "", fmt.Errorf("order %q (row %d): %w", order.NoSO, orderIndex+1, err)
+	}
+	return cartonCount, labelDate, nil
+}
+
+func writePDFPages(pages []core.Page, outputPath string) error {
 	pdf := maroto.New(config.NewBuilder().
-		WithDimensions(pageWidth, pageHeight).
+		WithPageSize(pagesize.A4).
+		WithOrientation(orientation.Vertical).
 		WithLeftMargin(0).
 		WithRightMargin(0).
 		WithTopMargin(0).
@@ -74,40 +145,39 @@ func GeneratePDF(orders []model.Order, outputPath string) error {
 	if err := document.Save(outputPath); err != nil {
 		return fmt.Errorf("save labels PDF %q: %w", outputPath, err)
 	}
-
 	return nil
 }
 
-func newLabelPage(order model.Order, cartonNumber, cartonCount int) core.Page {
+func newLabelPage(order model.Order, labelDate string, cartonNumber, cartonCount int) core.Page {
 	pageStyle := &props.Cell{
 		BorderType:      border.Full,
 		BorderThickness: 0.2,
 	}
 
-	header := row.New(7).Add(
-		cell(3, "SHIP ORIGIN", 7, fontstyle.Bold, align.Center, pageStyle),
-		cell(5, "DATE: "+order.TglSO, 7, fontstyle.Bold, align.Center, pageStyle),
-		cell(4, "DEST:", 7, fontstyle.Bold, align.Center, pageStyle),
+	header := row.New(scaled(7)).Add(
+		cell(4, "SHIP ORIGIN", scaled(7), fontstyle.Bold, pageStyle),
+		cell(4, "DATE: "+labelDate, scaled(7), fontstyle.Bold, pageStyle),
+		cell(4, "DEST:", scaled(7), fontstyle.Bold, pageStyle),
 	)
-	originAndDestination := row.New(34).Add(
-		cell(3, order.Entitas, 15, fontstyle.Bold, align.Center, pageStyle),
-		cell(9, order.NamaOutlet, 26, fontstyle.Bold, align.Center, pageStyle),
+	originAndDestination := row.New(scaled(34)).Add(
+		cell(4, order.Entitas, scaled(15), fontstyle.Bold, pageStyle),
+		cell(8, order.NamaOutlet, scaled(26), fontstyle.Bold, pageStyle),
 	)
-	orderAndCarton := row.New(10).Add(
-		cell(7, "PO # "+order.NoSO, 10, fontstyle.Bold, align.Center, pageStyle),
-		cell(5, "CTN # from", 10, fontstyle.Bold, align.Center, pageStyle),
+	orderAndCarton := row.New(scaled(10)).Add(
+		cell(7, "PO # "+order.NoSO, scaled(10), fontstyle.Bold, pageStyle),
+		cell(5, "CTN # from", scaled(10), fontstyle.Bold, pageStyle),
 	)
-	barcodeAndCount := row.New(42).Add(
+	barcodeAndCount := row.New(scaled(42)).Add(
 		barcodeColumn(7, order.NoSO, pageStyle),
-		cell(5, fmt.Sprintf("%d/%d", cartonNumber, cartonCount), 28, fontstyle.Normal, align.Center, pageStyle),
+		cell(5, fmt.Sprintf("%d/%d", cartonNumber, cartonCount), scaled(35), fontstyle.Bold, pageStyle),
 	)
-	productAndQuantityHeader := row.New(11).Add(
-		cell(8, "Nama Produk", 11, fontstyle.Bold, align.Center, pageStyle),
-		cell(4, "Qty", 11, fontstyle.Bold, align.Center, pageStyle),
+	productAndQuantityHeader := row.New(scaled(11)).Add(
+		cell(8, "Nama Produk", scaled(11), fontstyle.Bold, pageStyle),
+		cell(4, "Qty", scaled(11), fontstyle.Bold, pageStyle),
 	)
-	productAndQuantity := row.New(46).Add(
-		cell(8, order.Produk, 22, fontstyle.Normal, align.Center, pageStyle),
-		cell(4, order.QtyKirim, 26, fontstyle.Normal, align.Center, pageStyle),
+	productAndQuantity := row.New(scaled(46)).Add(
+		cell(8, order.Produk, scaled(22), fontstyle.Normal, pageStyle),
+		cell(4, order.PackPerCTN, scaled(35), fontstyle.Bold, pageStyle),
 	)
 
 	return page.New().Add(
@@ -120,15 +190,53 @@ func newLabelPage(order model.Order, cartonNumber, cartonCount int) core.Page {
 	)
 }
 
-func cell(width int, value string, size float64, style fontstyle.Type, alignment align.Type, cellStyle *props.Cell) core.Col {
+func cell(width int, value string, size float64, style fontstyle.Type, cellStyle *props.Cell) core.Col {
 	return col.New(width).
-		Add(text.New(value, props.Text{
-			Family: fontfamily.Arial,
-			Style:  style,
-			Size:   size,
-			Align:  alignment,
-		})).
+		Add(&centeredText{
+			value: value,
+			prop: props.Text{
+				Family: fontfamily.Arial,
+				Style:  style,
+				Size:   size,
+				Align:  align.Center,
+			},
+		}).
 		WithStyle(cellStyle)
+}
+
+func scaled(value float64) float64 {
+	return value * layoutScale
+}
+
+func formatLabelDate(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+
+	layouts := []string{
+		"2006-01-02",
+		"2006/01/02",
+		"02/01/2006",
+		"2/1/2006",
+		"02-01-2006",
+		"2-1-2006",
+		"02-Jan-2006",
+		"2-Jan-2006",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"02/01/2006 15:04:05",
+		"02/01/2006 15:04",
+		time.RFC3339,
+	}
+	for _, layout := range layouts {
+		date, err := time.Parse(layout, value)
+		if err == nil {
+			return date.Format("02/01/2006"), nil
+		}
+	}
+
+	return "", fmt.Errorf("invalid tgl_so %q: expected a recognizable date", value)
 }
 
 func parseCartonCount(value string) (int, error) {
