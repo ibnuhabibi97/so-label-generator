@@ -177,7 +177,7 @@ func newLabelPage(order model.Order, labelDate string, cartonNumber, totalSOCtn 
 	)
 	originAndDestination := row.New(scaled(34)).Add(
 		cell(4, order.Entitas, scaled(15), fontstyle.Bold, pageStyle),
-		cell(8, order.NamaOutlet, scaled(26), fontstyle.Bold, pageStyle),
+		cell(8, order.NamaOutlet, scaled(36), fontstyle.Bold, pageStyle),
 	)
 	orderAndCarton := row.New(scaled(10)).Add(
 		cell(7, "PO # "+order.NoSO, scaled(10), fontstyle.Bold, pageStyle),
@@ -185,15 +185,15 @@ func newLabelPage(order model.Order, labelDate string, cartonNumber, totalSOCtn 
 	)
 	barcodeAndCount := row.New(scaled(42)).Add(
 		barcodeColumn(7, order.NoSO, pageStyle),
-		cell(5, fmt.Sprintf("%d/%d", cartonNumber, totalSOCtn), scaled(35), fontstyle.Bold, pageStyle),
+		cell(5, fmt.Sprintf("%d/%d", cartonNumber, totalSOCtn), scaled(40), fontstyle.Bold, pageStyle),
 	)
 	productAndQuantityHeader := row.New(scaled(11)).Add(
 		cell(8, "Nama Produk", scaled(11), fontstyle.Bold, pageStyle),
 		cell(4, "Qty", scaled(11), fontstyle.Bold, pageStyle),
 	)
 	productAndQuantity := row.New(scaled(46)).Add(
-		cell(8, order.Produk, scaled(22), fontstyle.Normal, pageStyle),
-		cell(4, order.PackPerCTN, scaled(35), fontstyle.Bold, pageStyle),
+		cell(8, order.Produk, scaled(36), fontstyle.Normal, pageStyle),
+		cell(4, order.PackPerCTN, scaled(40), fontstyle.Bold, pageStyle),
 	)
 
 	return page.New().Add(
