@@ -100,9 +100,19 @@ func TestProcessWorkbookGroupsByNoSO(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(outDir)
 	if len(entries) != 2 {
-		t.Fatalf("files %d want 2, got %v", len(entries), entries)
+		t.Fatalf("outlet folders %d want 2, got %v", len(entries), entries)
 	}
-	names := []string{entries[0].Name(), entries[1].Name()}
+	// find PDFs in subfolders
+	var names []string
+	filepath.WalkDir(outDir, func(path string, d os.DirEntry, err error) error {
+		if !d.IsDir() && strings.HasSuffix(path, ".pdf") {
+			names = append(names, d.Name())
+		}
+		return nil
+	})
+	if len(names) != 2 {
+		t.Fatalf("files %d want 2, got %v", len(names), names)
+	}
 	for _, n := range names {
 		if !strings.HasPrefix(n, "labels-") || !strings.HasSuffix(n, ".pdf") {
 			t.Errorf("name %q should be labels-*.pdf", n)
@@ -184,11 +194,19 @@ func TestProcessWorkbookSanitizesFilenameCollision(t *testing.T) {
 	if chunks != 2 {
 		t.Errorf("chunks %d want 2", chunks)
 	}
+	// should have 1 outlet folder
 	entries, _ := os.ReadDir(outDir)
-	names := map[string]bool{}
-	for _, e := range entries {
-		names[e.Name()] = true
+	if len(entries) != 1 {
+		t.Fatalf("outlet folders %d want 1, got %v", len(entries), entries)
 	}
+	// find PDFs in subfolders
+	names := map[string]bool{}
+	filepath.WalkDir(outDir, func(path string, d os.DirEntry, err error) error {
+		if !d.IsDir() && strings.HasSuffix(path, ".pdf") {
+			names[d.Name()] = true
+		}
+		return nil
+	})
 	if len(names) != 2 {
 		t.Errorf("collision not resolved, names %v", names)
 	}
@@ -222,8 +240,13 @@ func TestProcessWorkbookEmptyOutletFallback(t *testing.T) {
 		t.Errorf("chunks %d want 1", chunks)
 	}
 	entries, _ := os.ReadDir(outDir)
-	if len(entries) != 1 || entries[0].Name() != "labels-SO-EMPTY.pdf" {
-		t.Errorf("fallback name got %v want labels-SO-EMPTY.pdf", entries[0].Name())
+	if len(entries) != 1 || entries[0].Name() != "Tanpa Outlet" {
+		t.Errorf("fallback folder got %v want Tanpa Outlet", entries[0].Name())
+	}
+	// check file inside folder
+	fname := filepath.Join(outDir, "Tanpa Outlet", "labels-SO-EMPTY.pdf")
+	if _, err := os.Stat(fname); err != nil {
+		t.Errorf("expected PDF in Tanpa Outlet folder, got error: %v", err)
 	}
 }
 

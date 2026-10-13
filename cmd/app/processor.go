@@ -108,36 +108,44 @@ func processWorkbookWithProgress(
 
 	for _, so := range groupOrder {
 		orders := groups[so]
-		// Determine filename
-		outletRaw := ""
-		if len(orders) > 0 {
-			outletRaw = orders[0].NamaOutlet
+		// Determine folder and filename from first order in group
+		outletRaw := orders[0].NamaOutlet
+		outletRaw = strings.TrimSpace(outletRaw)
+		folderName := outletRaw
+		if folderName == "" {
+			folderName = "Tanpa Outlet"
 		}
+		safeFolder := generator.SanitizeFilename(folderName)
+		targetDir := filepath.Join(outputDirectory, safeFolder)
+		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+			cleanupErr := removePublishedChunks(publishedPaths)
+			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("create outlet directory %q: %w", targetDir, err), cleanupErr)
+		}
+
 		safeSO := generator.SanitizeFilename(so)
 		fname := ""
-		if strings.TrimSpace(outletRaw) == "" {
+		if outletRaw == "" {
 			fname = fmt.Sprintf("labels-%s.pdf", safeSO)
 		} else {
 			safeOutlet := generator.SanitizeFilename(outletRaw)
 			fname = fmt.Sprintf("labels-%s-%s.pdf", safeSO, safeOutlet)
 		}
-		base := fname
-		// handle collision after sanitization
-		if used[fname] {
+		// handle collision after sanitization (scoped to outlet folder)
+		checkPath := filepath.Join(targetDir, fname)
+		if _, err := os.Stat(checkPath); err == nil {
 			ext := filepath.Ext(fname)
 			baseName := strings.TrimSuffix(fname, ext)
 			for i := 2; ; i++ {
 				candidate := fmt.Sprintf("%s-%d%s", baseName, i, ext)
-				if !used[candidate] {
+				candidatePath := filepath.Join(targetDir, candidate)
+				if _, err := os.Stat(candidatePath); os.IsNotExist(err) {
 					fname = candidate
 					break
 				}
 			}
 		}
-		used[fname] = true
-		used[base] = used[base] || true
 
-		outputPath := filepath.Join(outputDirectory, fname)
+		outputPath := filepath.Join(targetDir, fname)
 		// Write one PDF containing all cartons of this SO (no page split)
 		// Reuse generator.GeneratePDF which handles per-order carton expansion with per-row numbering
 		if err := generator.GeneratePDF(orders, outputPath); err != nil {
