@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
 )
 
 //go:embed web/*
@@ -176,7 +177,7 @@ func handleDownload(w http.ResponseWriter, r *http.Request, m *jobManager, id st
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s.zip\"", id))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "SO Labels "+time.Now().Format("2006-01-02 15-04-05")+".zip"))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", info.Size()))
 	if _, err := io.Copy(w, f); err != nil {
 		return
