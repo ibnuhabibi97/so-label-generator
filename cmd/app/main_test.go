@@ -61,15 +61,20 @@ func TestProcessWorkbookWritesPDFChunksToOutputDirectory(t *testing.T) {
 		t.Fatalf("read output directory: %v", err)
 	}
 	if len(entries) != chunks {
-		t.Fatalf("output directory contains %d entries, want %d PDF chunks", len(entries), chunks)
+		t.Fatalf("output directory contains %d entries, want %d outlet folders", len(entries), chunks)
 	}
 	totalPages := 0
 	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".pdf" {
-			t.Errorf("output entry %q is not a PDF chunk file", entry.Name())
+		if !entry.IsDir() {
+			t.Errorf("output entry %q should be an outlet folder", entry.Name())
 			continue
 		}
-		path := filepath.Join(outputDirectory, entry.Name())
+		pdfs, err := filepath.Glob(filepath.Join(outputDirectory, entry.Name(), "*.pdf"))
+		if err != nil || len(pdfs) != 1 {
+			t.Errorf("outlet folder %q should contain 1 PDF, got %v", entry.Name(), pdfs)
+			continue
+		}
+		path := pdfs[0]
 		pageCount, err := api.PageCountFile(path)
 		if err != nil {
 			t.Fatalf("count pages in chunk %q: %v", entry.Name(), err)
@@ -89,7 +94,7 @@ func TestProcessWorkbookWritesPDFChunksToOutputDirectory(t *testing.T) {
 	for _, want := range []string{
 		"Mulai memproses",
 		"Batch order #1",
-		"PDF untuk SO",
+		"PDF untuk outlet",
 		"Semua PDF selesai",
 	} {
 		if !strings.Contains(progress.String(), want) {
@@ -132,12 +137,11 @@ func TestProcessWorkbookAppendsUniqueChunksOnRepeatedRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output directory: %v", err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("output directory contains %d entries, want 2 chunks from 2 runs", len(entries))
+	if len(entries) != 1 {
+		t.Fatalf("output directory contains %d entries, want 1 outlet folder from 2 runs", len(entries))
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".pdf" {
-			t.Errorf("output entry %q is not a PDF chunk file", entry.Name())
-		}
+	pdfs, err := filepath.Glob(filepath.Join(outputDirectory, entries[0].Name(), "*.pdf"))
+	if err != nil || len(pdfs) != 2 {
+		t.Fatalf("outlet folder should contain 2 PDFs from 2 runs, got %v", pdfs)
 	}
 }

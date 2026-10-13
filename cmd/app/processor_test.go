@@ -29,8 +29,8 @@ func TestProcessWorkbookWithProgressReportsBatchAndChunkProgress(t *testing.T) {
 	if orders != 3 {
 		t.Errorf("expected 3 orders, got %d", orders)
 	}
-	if chunks != 3 {
-		t.Errorf("expected 3 chunks, got %d", chunks)
+	if chunks != 1 {
+		t.Errorf("expected 1 chunk (satu outlet), got %d", chunks)
 	}
 
 	if len(updates) == 0 {
@@ -41,8 +41,8 @@ func TestProcessWorkbookWithProgressReportsBatchAndChunkProgress(t *testing.T) {
 	if lastUpdate.OrdersProcessed != 3 {
 		t.Errorf("last update: expected 3 orders, got %d", lastUpdate.OrdersProcessed)
 	}
-	if lastUpdate.ChunksCompleted != 3 {
-		t.Errorf("last update: expected 3 chunks, got %d", lastUpdate.ChunksCompleted)
+	if lastUpdate.ChunksCompleted != 1 {
+		t.Errorf("last update: expected 1 chunk, got %d", lastUpdate.ChunksCompleted)
 	}
 }
 
@@ -79,7 +79,7 @@ func createTestWorkbook(t *testing.T, path string, rows int) {
 	}
 }
 
-func TestProcessWorkbookGroupsByNoSO(t *testing.T) {
+func TestProcessWorkbookGroupsByOutlet(t *testing.T) {
 	tmpDir := t.TempDir()
 	wb := filepath.Join(tmpDir, "test.xlsx")
 	createGroupedWorkbook(t, wb, []groupRow{
@@ -96,7 +96,7 @@ func TestProcessWorkbookGroupsByNoSO(t *testing.T) {
 		t.Errorf("orders %d want 3", orders)
 	}
 	if chunks != 2 {
-		t.Errorf("chunks %d want 2 (1 per SO)", chunks)
+		t.Errorf("chunks %d want 2 (1 per outlet)", chunks)
 	}
 	entries, _ := os.ReadDir(outDir)
 	if len(entries) != 2 {
@@ -120,15 +120,15 @@ func TestProcessWorkbookGroupsByNoSO(t *testing.T) {
 	}
 	foundA, foundB := false, false
 	for _, n := range names {
-		if strings.Contains(n, "SO-A") && strings.Contains(n, "Toko A") {
+		if n == "labels-Toko A.pdf" {
 			foundA = true
 		}
-		if strings.Contains(n, "SO-B") && strings.Contains(n, "Toko B") {
+		if n == "labels-Toko B.pdf" {
 			foundB = true
 		}
 	}
 	if !foundA || !foundB {
-		t.Errorf("names %v should contain SO-A/Toko_A and SO-B/Toko B", names)
+		t.Errorf("names %v should contain labels-Toko A.pdf and labels-Toko B.pdf (satu file per outlet)", names)
 	}
 }
 
@@ -183,8 +183,8 @@ func TestProcessWorkbookSanitizesFilenameCollision(t *testing.T) {
 	tmpDir := t.TempDir()
 	wb := filepath.Join(tmpDir, "test.xlsx")
 	createGroupedWorkbook(t, wb, []groupRow{
-		{noSO: "a/b", outlet: "Toko", qtyCTN: "1"},
-		{noSO: "a:b", outlet: "Toko", qtyCTN: "1"},
+		{noSO: "SO-1", outlet: "a/b", qtyCTN: "1"},
+		{noSO: "SO-2", outlet: "a:b", qtyCTN: "1"},
 	})
 	outDir := filepath.Join(tmpDir, "out")
 	_, chunks, err := processWorkbookWithProgress(wb, outDir, 10, 1000, nil)
@@ -194,7 +194,7 @@ func TestProcessWorkbookSanitizesFilenameCollision(t *testing.T) {
 	if chunks != 2 {
 		t.Errorf("chunks %d want 2", chunks)
 	}
-	// should have 1 outlet folder
+	// should have 1 outlet folder (a/b dan a:b tersanitasi ke folder yang sama)
 	entries, _ := os.ReadDir(outDir)
 	if len(entries) != 1 {
 		t.Fatalf("outlet folders %d want 1, got %v", len(entries), entries)
@@ -210,13 +210,13 @@ func TestProcessWorkbookSanitizesFilenameCollision(t *testing.T) {
 	if len(names) != 2 {
 		t.Errorf("collision not resolved, names %v", names)
 	}
-	if _, ok := names["labels-a_b-Toko.pdf"]; !ok {
-		t.Errorf("expected labels-a_b-Toko.pdf in %v", names)
+	if _, ok := names["labels-a_b.pdf"]; !ok {
+		t.Errorf("expected labels-a_b.pdf in %v", names)
 	}
 	// second should have suffix -2
 	foundSuffix := false
 	for n := range names {
-		if n == "labels-a_b-Toko-2.pdf" {
+		if n == "labels-a_b-2.pdf" {
 			foundSuffix = true
 		}
 	}
@@ -244,7 +244,7 @@ func TestProcessWorkbookEmptyOutletFallback(t *testing.T) {
 		t.Errorf("fallback folder got %v want Tanpa Outlet", entries[0].Name())
 	}
 	// check file inside folder
-	fname := filepath.Join(outDir, "Tanpa Outlet", "labels-SO-EMPTY.pdf")
+	fname := filepath.Join(outDir, "Tanpa Outlet", "labels-Tanpa Outlet.pdf")
 	if _, err := os.Stat(fname); err != nil {
 		t.Errorf("expected PDF in Tanpa Outlet folder, got error: %v", err)
 	}
@@ -270,11 +270,66 @@ func TestProcessWorkbookLargeSOStaysOneFile(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("files %d want 1", len(entries))
 	}
-	pages, err := api.PageCountFile(filepath.Join(outDir, entries[0].Name()))
+	pdfs := pdfPaths(t, outDir)
+	if len(pdfs) != 1 {
+		t.Fatalf("pdfs %d want 1", len(pdfs))
+	}
+	pages, err := api.PageCountFile(pdfs[0])
 	if err != nil {
 		t.Fatalf("page count: %v", err)
 	}
 	if pages != 15 {
 		t.Errorf("pages %d want 15", pages)
 	}
+}
+
+func TestProcessWorkbookOneOutletOneFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	wb := filepath.Join(tmpDir, "test.xlsx")
+	createGroupedWorkbook(t, wb, []groupRow{
+		{noSO: "SO-A", outlet: "Toko A", qtyCTN: "2"},
+		{noSO: "SO-B", outlet: "Toko A", qtyCTN: "3"},
+	})
+	outDir := filepath.Join(tmpDir, "out")
+	_, chunks, err := processWorkbookWithProgress(wb, outDir, 10, 1000, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if chunks != 1 {
+		t.Fatalf("chunks %d want 1 (satu outlet satu file)", chunks)
+	}
+	var pdfs []string
+	filepath.WalkDir(outDir, func(path string, d os.DirEntry, err error) error {
+		if !d.IsDir() && strings.HasSuffix(path, ".pdf") {
+			pdfs = append(pdfs, path)
+		}
+		return nil
+	})
+	if len(pdfs) != 1 {
+		t.Fatalf("pdfs %d want 1, got %v", len(pdfs), pdfs)
+	}
+	pages, err := api.PageCountFile(pdfs[0])
+	if err != nil {
+		t.Fatalf("page count: %v", err)
+	}
+	if pages != 5 {
+		t.Errorf("pages %d want 5 (2+3 CTN satu outlet)", pages)
+	}
+}
+
+func pdfPaths(t *testing.T, outDir string) []string {
+	t.Helper()
+	var pdfs []string
+	if err := filepath.WalkDir(outDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".pdf") {
+			pdfs = append(pdfs, path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("walk outDir: %v", err)
+	}
+	return pdfs
 }

@@ -332,7 +332,11 @@ func TestUploadReportsLiveProgressAndDownloadsPDFChunksAsZIP(t *testing.T) {
 		t.Fatal("ZIP empty")
 	}
 	for _, zf := range zr.File {
-		if !strings.HasPrefix(zf.Name, "labels-") {
+		base := zf.Name
+		if i := strings.LastIndex(base, "/"); i >= 0 {
+			base = base[i+1:]
+		}
+		if !strings.HasPrefix(base, "labels-") {
 			t.Errorf("ZIP entry %q should start with labels-", zf.Name)
 		}
 		if !strings.HasSuffix(strings.ToLower(zf.Name), ".pdf") {
@@ -343,7 +347,7 @@ func TestUploadReportsLiveProgressAndDownloadsPDFChunksAsZIP(t *testing.T) {
 		data, _ := io.ReadAll(rc)
 		rc.Close()
 		// extract to temp file for pdfcpu
-		tf := filepath.Join(t.TempDir(), zf.Name)
+		tf := filepath.Join(t.TempDir(), strings.ReplaceAll(zf.Name, "/", "_"))
 		os.WriteFile(tf, data, 0644)
 		pages, err := api.PageCountFile(tf)
 		if err != nil {

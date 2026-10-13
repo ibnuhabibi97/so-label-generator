@@ -56,8 +56,8 @@ func processWorkbookWithProgress(
 
 	orderCount := 0
 	orderBatchCount := 0
-	groups := make(map[string][]model.Order)
-	groupOrder := make([]string, 0)
+	outletGroups := make(map[string][]model.Order)
+	outletOrder := make([]string, 0)
 
 	report := func(phase, message string, lastPages int, chunksCompleted int) {
 		if onProgress != nil {
@@ -76,10 +76,14 @@ func processWorkbookWithProgress(
 		orderBatchCount++
 		log.Printf("Batch order #%d: membuat label dari %d order (batch sebelumnya selesai: %d order)", orderBatchCount, len(orders), orderCount)
 		for _, o := range orders {
-			if _, ok := groups[o.NoSO]; !ok {
-				groupOrder = append(groupOrder, o.NoSO)
+			outlet := strings.TrimSpace(o.NamaOutlet)
+			if outlet == "" {
+				outlet = "Tanpa Outlet"
 			}
-			groups[o.NoSO] = append(groups[o.NoSO], o)
+			if _, ok := outletGroups[outlet]; !ok {
+				outletOrder = append(outletOrder, outlet)
+			}
+			outletGroups[outlet] = append(outletGroups[outlet], o)
 		}
 		orderCount += len(orders)
 		log.Printf("Batch order #%d selesai: %d order diproses, total %d", orderBatchCount, len(orders), orderCount)
@@ -89,47 +93,25 @@ func processWorkbookWithProgress(
 	if err != nil {
 		return orderCount, 0, err
 	}
-	if len(groups) == 0 {
+	if len(outletGroups) == 0 {
 		return 0, 0, fmt.Errorf("tidak ada order valid untuk dibuatkan label")
 	}
 
-	// ponytail: grouping di-memory; upgrade ke streaming per-SO dengan temp dir jika SO jutaan.
-	used := make(map[string]bool)
-	// seed used with existing files on disk so repeated runs don't overwrite
-	if entries, err := os.ReadDir(outputDirectory); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				used[e.Name()] = true
-			}
-		}
-	}
-	publishedPaths := make([]string, 0, len(groupOrder))
+	// ponytail: grouping di-memory; upgrade ke streaming per-outlet dengan temp dir jika outlet jutaan.
+	publishedPaths := make([]string, 0, len(outletOrder))
 	pdfChunkCount := 0
 
-	for _, so := range groupOrder {
-		orders := groups[so]
-		// Determine folder and filename from first order in group
-		outletRaw := orders[0].NamaOutlet
-		outletRaw = strings.TrimSpace(outletRaw)
-		folderName := outletRaw
-		if folderName == "" {
-			folderName = "Tanpa Outlet"
-		}
-		safeFolder := generator.SanitizeFilename(folderName)
+	for _, outlet := range outletOrder {
+		orders := outletGroups[outlet]
+		safeFolder := generator.SanitizeFilename(outlet)
 		targetDir := filepath.Join(outputDirectory, safeFolder)
 		if err := os.MkdirAll(targetDir, 0o755); err != nil {
 			cleanupErr := removePublishedChunks(publishedPaths)
 			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("create outlet directory %q: %w", targetDir, err), cleanupErr)
 		}
 
-		safeSO := generator.SanitizeFilename(so)
-		fname := ""
-		if outletRaw == "" {
-			fname = fmt.Sprintf("labels-%s.pdf", safeSO)
-		} else {
-			safeOutlet := generator.SanitizeFilename(outletRaw)
-			fname = fmt.Sprintf("labels-%s-%s.pdf", safeSO, safeOutlet)
-		}
+		safeOutlet := generator.SanitizeFilename(outlet)
+		fname := fmt.Sprintf("labels-%s.pdf", safeOutlet)
 		// handle collision after sanitization (scoped to outlet folder)
 		checkPath := filepath.Join(targetDir, fname)
 		if _, err := os.Stat(checkPath); err == nil {
@@ -146,11 +128,11 @@ func processWorkbookWithProgress(
 		}
 
 		outputPath := filepath.Join(targetDir, fname)
-		// Write one PDF containing all cartons of this SO (no page split)
+		// Write one PDF containing all cartons of this outlet (all SOs merged)
 		// Reuse generator.GeneratePDF which handles per-order carton expansion with per-row numbering
 		if err := generator.GeneratePDF(orders, outputPath); err != nil {
 			cleanupErr := removePublishedChunks(publishedPaths)
-			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("generate PDF for SO %q: %w", so, err), cleanupErr)
+			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("generate PDF for outlet %q: %w", outlet, err), cleanupErr)
 		}
 		publishedPaths = append(publishedPaths, outputPath)
 		pdfChunkCount++
@@ -161,8 +143,8 @@ func processWorkbookWithProgress(
 				pagesCount += n
 			}
 		}
-		log.Printf("PDF untuk SO %q selesai: %d halaman -> %q", so, pagesCount, outputPath)
-		report("generating", fmt.Sprintf("PDF SO %s selesai", so), pagesCount, pdfChunkCount)
+		log.Printf("PDF untuk outlet %q selesai: %d halaman -> %q", outlet, pagesCount, outputPath)
+		report("generating", fmt.Sprintf("PDF outlet %s selesai", outlet), pagesCount, pdfChunkCount)
 	}
 
 	log.Printf("Semua PDF selesai: %d file disimpan di %q", pdfChunkCount, outputDirectory)
