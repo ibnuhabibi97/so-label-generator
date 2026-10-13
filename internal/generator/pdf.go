@@ -40,15 +40,23 @@ func GeneratePDF(orders []model.Order, outputPath string) error {
 		return fmt.Errorf("output path cannot be empty")
 	}
 
+	totalSOCtn := 0
+	for _, o := range orders {
+		count, _ := parseCartonCount(o.QtyCTN)
+		totalSOCtn += count
+	}
+
 	pages := make([]core.Page, 0)
+	currentCarton := 1
 	for orderIndex, order := range orders {
 		cartonCount, labelDate, err := validateOrder(order, orderIndex)
 		if err != nil {
 			return err
 		}
 
-		for cartonNumber := 1; cartonNumber <= cartonCount; cartonNumber++ {
-			pages = append(pages, newLabelPage(order, labelDate, cartonNumber, cartonCount))
+		for i := 0; i < cartonCount; i++ {
+			pages = append(pages, newLabelPage(order, labelDate, currentCarton, totalSOCtn))
+			currentCarton++
 		}
 	}
 	return writePDFPages(pages, outputPath)
@@ -70,6 +78,12 @@ func GeneratePDFChunks(orders []model.Order, outputDirectory string, maxPages in
 		return nil, fmt.Errorf("create chunk directory %q: %w", outputDirectory, err)
 	}
 
+	totalSOCtn := 0
+	for _, o := range orders {
+		count, _ := parseCartonCount(o.QtyCTN)
+		totalSOCtn += count
+	}
+
 	paths := make([]string, 0)
 	pages := make([]core.Page, 0, maxPages)
 	flush := func() error {
@@ -88,18 +102,20 @@ func GeneratePDFChunks(orders []model.Order, outputDirectory string, maxPages in
 		return nil
 	}
 
+	currentCarton := 1
 	for orderIndex, order := range orders {
 		cartonCount, labelDate, err := validateOrder(order, orderIndex)
 		if err != nil {
 			return nil, err
 		}
-		for cartonNumber := 1; cartonNumber <= cartonCount; cartonNumber++ {
+		for i := 0; i < cartonCount; i++ {
 			if len(pages) == maxPages {
 				if err := flush(); err != nil {
 					return nil, err
 				}
 			}
-			pages = append(pages, newLabelPage(order, labelDate, cartonNumber, cartonCount))
+			pages = append(pages, newLabelPage(order, labelDate, currentCarton, totalSOCtn))
+			currentCarton++
 		}
 	}
 	if err := flush(); err != nil {
@@ -148,7 +164,7 @@ func writePDFPages(pages []core.Page, outputPath string) error {
 	return nil
 }
 
-func newLabelPage(order model.Order, labelDate string, cartonNumber, cartonCount int) core.Page {
+func newLabelPage(order model.Order, labelDate string, cartonNumber, totalSOCtn int) core.Page {
 	pageStyle := &props.Cell{
 		BorderType:      border.Full,
 		BorderThickness: 0.2,
@@ -169,7 +185,7 @@ func newLabelPage(order model.Order, labelDate string, cartonNumber, cartonCount
 	)
 	barcodeAndCount := row.New(scaled(42)).Add(
 		barcodeColumn(7, order.NoSO, pageStyle),
-		cell(5, fmt.Sprintf("%d/%d", cartonNumber, cartonCount), scaled(35), fontstyle.Bold, pageStyle),
+		cell(5, fmt.Sprintf("%d/%d", cartonNumber, totalSOCtn), scaled(35), fontstyle.Bold, pageStyle),
 	)
 	productAndQuantityHeader := row.New(scaled(11)).Add(
 		cell(8, "Nama Produk", scaled(11), fontstyle.Bold, pageStyle),
@@ -275,4 +291,3 @@ func SanitizeFilename(s string) string {
 	}
 	return res
 }
-
