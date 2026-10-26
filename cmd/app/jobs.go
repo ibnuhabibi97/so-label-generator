@@ -84,7 +84,7 @@ func (m *jobManager) startJob(filename string, upload io.Reader) (jobStatus, err
 	}
 	f.Close()
 
-	archivePath := filepath.Join(workspace, "labels.zip")
+	archivePath := filepath.Join(workspace, "SO Labels "+time.Now().Format("2006-01-02 15-04-05")+".zip")
 	j := &job{
 		status: jobStatus{
 			ID:      id,
@@ -250,41 +250,50 @@ func createZIPArchive(outputDirectory, archivePath string) error {
 	defer out.Close()
 	zw := zip.NewWriter(out)
 
-	entries, err := os.ReadDir(outputDirectory)
-	if err != nil {
-		return err
-	}
 	found := false
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	err = filepath.WalkDir(outputDirectory, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		if !strings.HasSuffix(strings.ToLower(e.Name()), ".pdf") {
-			continue
+		if d.IsDir() {
+			return nil
 		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".pdf") {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(outputDirectory, path)
+		if err != nil {
+			return err
+		}
+
 		found = true
-		path := filepath.Join(outputDirectory, e.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return fmt.Errorf("read PDF chunk %q: %w", e.Name(), err)
+			return fmt.Errorf("read PDF %q: %w", relPath, err)
 		}
 		if len(data) == 0 {
-			return fmt.Errorf("PDF chunk %q kosong", e.Name())
+			return fmt.Errorf("PDF %q kosong", relPath)
 		}
-		// basic PDF header check
 		if !bytesHasPrefix(data, []byte("%PDF")) {
-			return fmt.Errorf("PDF chunk %q tidak valid", e.Name())
+			return fmt.Errorf("PDF %q tidak valid", relPath)
 		}
-		w, err := zw.Create(e.Name())
+
+		w, err := zw.Create(relPath)
 		if err != nil {
 			return err
 		}
 		if _, err := w.Write(data); err != nil {
 			return err
 		}
+		return nil
+	})
+
+	if err != nil {
+		return err
 	}
 	if !found {
-		return fmt.Errorf("tidak ada PDF chunk untuk diarsipkan")
+		return fmt.Errorf("tidak ada PDF untuk diarsipkan")
 	}
 	return zw.Close()
 }

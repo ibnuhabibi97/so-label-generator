@@ -56,8 +56,10 @@ func processWorkbookWithProgress(
 
 	orderCount := 0
 	orderBatchCount := 0
-	groups := make(map[string][]model.Order)
-	groupOrder := make([]string, 0)
+	
+	// Group by Date first, then Outlet
+	dateGroups := make(map[string]map[string][]model.Order)
+	dateOrder := make([]string, 0)
 
 	report := func(phase, message string, lastPages int, chunksCompleted int) {
 		if onProgress != nil {
@@ -74,102 +76,100 @@ func processWorkbookWithProgress(
 
 	err := reader.ReadOrderChunks(inputPath, orderChunkSize, func(orders []model.Order) error {
 		orderBatchCount++
-		log.Printf("Batch order #%d: membuat label dari %d order (batch sebelumnya selesai: %d order)", orderBatchCount, len(orders), orderCount)
 		for _, o := range orders {
-			if _, ok := groups[o.NoSO]; !ok {
-				groupOrder = append(groupOrder, o.NoSO)
+			date := strings.TrimSpace(o.TglSO)
+			if date == "" {
+				date = "tanpa_tanggal"
 			}
-			groups[o.NoSO] = append(groups[o.NoSO], o)
+			outlet := strings.TrimSpace(o.NamaOutlet)
+			if outlet == "" {
+				outlet = "Tanpa Outlet"
+			}
+
+			if _, ok := dateGroups[date]; !ok {
+				dateOrder = append(dateOrder, date)
+				dateGroups[date] = make(map[string][]model.Order)
+			}
+			dateGroups[date][outlet] = append(dateGroups[date][outlet], o)
 		}
 		orderCount += len(orders)
-		log.Printf("Batch order #%d selesai: %d order diproses, total %d", orderBatchCount, len(orders), orderCount)
 		report("processing", fmt.Sprintf("Batch #%d selesai", orderBatchCount), 0, 0)
 		return nil
 	})
 	if err != nil {
 		return orderCount, 0, err
 	}
-	if len(groups) == 0 {
+	if len(dateGroups) == 0 {
 		return 0, 0, fmt.Errorf("tidak ada order valid untuk dibuatkan label")
 	}
 
-	// ponytail: grouping di-memory; upgrade ke streaming per-SO dengan temp dir jika SO jutaan.
-	used := make(map[string]bool)
-	// seed used with existing files on disk so repeated runs don't overwrite
-	if entries, err := os.ReadDir(outputDirectory); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				used[e.Name()] = true
-			}
-		}
-	}
-	publishedPaths := make([]string, 0, len(groupOrder))
+	publishedPaths := make([]string, 0)
 	pdfChunkCount := 0
 
-	for _, so := range groupOrder {
-		orders := groups[so]
-		// Determine filename
-		outletRaw := ""
-		if len(orders) > 0 {
-			outletRaw = orders[0].NamaOutlet
+	for _, date := range dateOrder {
+		outletsMap := dateGroups[date]
+		
+		// Collect and sort outlet names to maintain deterministic order (optional but good)
+		outletNames := make([]string, 0, len(outletsMap))
+		for name := range outletsMap {
+			outletNames = append(outletNames, name)
 		}
-		safeSO := generator.SanitizeFilename(so)
-		fname := ""
-		if strings.TrimSpace(outletRaw) == "" {
-			fname = fmt.Sprintf("labels-%s.pdf", safeSO)
-		} else {
-			safeOutlet := generator.SanitizeFilename(outletRaw)
-			fname = fmt.Sprintf("labels-%s-%s.pdf", safeSO, safeOutlet)
+
+		targetDir := filepath.Join(outputDirectory, generator.SanitizeFilename(date))
+		if err := os.MkdirAll(targetDir, 0o755); err != nil {
+			cleanupErr := removePublishedChunks(publishedPaths)
+			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("create date directory %q: %w", targetDir, err), cleanupErr)
 		}
-		base := fname
-		// handle collision after sanitization
-		if used[fname] {
-			ext := filepath.Ext(fname)
-			baseName := strings.TrimSuffix(fname, ext)
-			for i := 2; ; i++ {
-				candidate := fmt.Sprintf("%s-%d%s", baseName, i, ext)
-				if !used[candidate] {
-					fname = candidate
-					break
+
+		for _, outlet := range outletNames {
+			orders := outletsMap[outlet]
+			safeOutlet := generator.SanitizeFilename(outlet)
+			safeDate := generator.SanitizeFilename(date)
+			fname := fmt.Sprintf("labels-%s-%s.pdf", safeOutlet, safeDate)
+			outputPath := filepath.Join(targetDir, fname)
+			
+			// handle collision
+			if _, err := os.Stat(outputPath); err == nil {
+				ext := filepath.Ext(fname)
+				baseName := strings.TrimSuffix(fname, ext)
+				for i := 2; ; i++ {
+					candidate := fmt.Sprintf("%s-%d%s", baseName, i, ext)
+					candidatePath := filepath.Join(targetDir, candidate)
+					if _, err := os.Stat(candidatePath); os.IsNotExist(err) {
+						outputPath = candidatePath
+						break
+					}
 				}
 			}
-		}
-		used[fname] = true
-		used[base] = used[base] || true
 
-		outputPath := filepath.Join(outputDirectory, fname)
-		// Write one PDF containing all cartons of this SO (no page split)
-		// Reuse generator.GeneratePDF which handles per-order carton expansion with per-row numbering
-		if err := generator.GeneratePDF(orders, outputPath); err != nil {
-			cleanupErr := removePublishedChunks(publishedPaths)
-			return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("generate PDF for SO %q: %w", so, err), cleanupErr)
-		}
-		publishedPaths = append(publishedPaths, outputPath)
-		pdfChunkCount++
-		// count pages for progress: sum QTY CTN across orders in group
-		pagesCount := 0
-		for _, o := range orders {
-			if n, err := parseQtyCTN(o.QtyCTN); err == nil {
-				pagesCount += n
+			if err := generator.GeneratePDF(orders, outputPath); err != nil {
+				cleanupErr := removePublishedChunks(publishedPaths)
+				return orderCount, pdfChunkCount, errors.Join(fmt.Errorf("generate PDF for %q on %q: %w", outlet, date, err), cleanupErr)
 			}
+			publishedPaths = append(publishedPaths, outputPath)
+			pdfChunkCount++
+			
+			pagesCount := 0
+			for _, o := range orders {
+				if n, err := parseQtyCTN(o.QtyCTN); err == nil {
+					pagesCount += n
+				}
+			}
+			log.Printf("PDF %s - %s selesai: %d halaman -> %q", outlet, date, pagesCount, outputPath)
+			report("generating", fmt.Sprintf("PDF %s - %s selesai", outlet, date), pagesCount, pdfChunkCount)
 		}
-		log.Printf("PDF untuk SO %q selesai: %d halaman -> %q", so, pagesCount, outputPath)
-		report("generating", fmt.Sprintf("PDF SO %s selesai", so), pagesCount, pdfChunkCount)
 	}
 
-	log.Printf("Semua PDF selesai: %d file disimpan di %q", pdfChunkCount, outputDirectory)
+	log.Printf("Semua PDF selesai: %d file disimpan", pdfChunkCount)
 	report("complete", "Selesai", 0, pdfChunkCount)
-
 	return orderCount, pdfChunkCount, nil
 }
 
 func parseQtyCTN(s string) (int, error) {
 	s = strings.TrimSpace(s)
-	// reuse same logic as generator.parseCartonCount but local to avoid import cycle
 	n := 0
 	for _, r := range s {
 		if r < '0' || r > '9' {
-			// allow float like "2.0" — fallback to parse via fmt
 			var f float64
 			if _, err := fmt.Sscanf(s, "%f", &f); err == nil {
 				return int(f), nil
