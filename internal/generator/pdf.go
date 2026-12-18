@@ -176,7 +176,7 @@ func newLabelPage(order model.Order, labelDate string, cartonNumber, totalSOCtn 
 		cell(4, "DEST:", scaled(7), fontstyle.Bold, pageStyle),
 	)
 	originAndDestination := row.New(scaled(34)).Add(
-		cell(4, order.Entitas, scaled(15), fontstyle.Bold, pageStyle),
+		cell(4, order.GetEntityCode(), scaled(36), fontstyle.Bold, pageStyle),
 		cell(8, order.NamaOutlet, scaled(36), fontstyle.Bold, pageStyle),
 	)
 	orderAndCarton := row.New(scaled(10)).Add(
@@ -192,7 +192,7 @@ func newLabelPage(order model.Order, labelDate string, cartonNumber, totalSOCtn 
 		cell(4, "Qty", scaled(11), fontstyle.Bold, pageStyle),
 	)
 	productAndQuantity := row.New(scaled(46)).Add(
-		cell(8, order.Produk, scaled(36), fontstyle.Normal, pageStyle),
+		cell(8, order.Produk, scaled(30), fontstyle.Normal, pageStyle),
 		cell(4, order.PackPerCTN, scaled(40), fontstyle.Bold, pageStyle),
 	)
 
