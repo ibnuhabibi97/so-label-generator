@@ -10,8 +10,8 @@ import (
 
 func barcodeColumn(size int, value string, cellStyle *props.Cell) core.Col {
 	return code.NewBarCol(size, strings.TrimSpace(value), props.Barcode{
-		Percent:    95,
-		Proportion: props.Proportion{Width: 3.5, Height: 1},
+		Percent:    80,
+		Proportion: props.Proportion{Width: 3, Height: 1},
 		Center:     true,
 	}).WithStyle(cellStyle)
 }
